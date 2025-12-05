@@ -1,65 +1,192 @@
-import Image from "next/image";
+"use client"
 
-export default function Home() {
+import type React from "react"
+
+import { useState, useCallback, useRef } from "react"
+import { initialObjectives, type Objective } from "@/lib/okr-data"
+import { useZoom } from "@/hooks/use-zoom"
+import { useDrag } from "@/hooks/use-drag"
+import { useObjectives } from "@/hooks/use-objectives"
+import { useStoredPositions } from "@/hooks/use-stored-positions"
+import { CanvasHeader } from "@/components/graph/canvas-header"
+import { SidebarPanel } from "@/components/graph/sidebar-panel"
+import { CanvasView } from "@/components/graph/canvas-view"
+import { ObjectiveFormModal } from "@/components/graph/objective-form-modal"
+import { ListView } from "@/components/graph/list-view"
+
+export default function OKRCanvas() {
+  // Initialize with default positions first (for SSR compatibility)
+  // Positions will be loaded from localStorage in useLayoutEffect
+  const [objectives, setObjectives] = useState<Objective[]>(initialObjectives)
+  const [selectedQuarter, setSelectedQuarter] = useState("q4-2025")
+  const [activeFilter, setActiveFilter] = useState<"all" | "team" | "individual">("all")
+  const [statusFilter, setStatusFilter] = useState<"all" | "on-track" | "at-risk" | "behind">("all")
+  const [selectedObjective, setSelectedObjective] = useState<string | null>(null)
+  const [zoom, setZoom] = useState(1)
+  const [panOffset, setPanOffset] = useState({ x: 0, y: 0 })
+  const [isPanning, setIsPanning] = useState(false)
+  const [panStart, setPanStart] = useState({ x: 0, y: 0 })
+  const [viewMode, setViewMode] = useState<"graph" | "list">("graph")
+  const [formOpen, setFormOpen] = useState(false)
+  const [editingObjective, setEditingObjective] = useState<Objective | null>(null)
+  const [draggingObjective, setDraggingObjective] = useState<string | null>(null)
+
+  const canvasRef = useRef<HTMLDivElement>(null)
+
+  useStoredPositions(setObjectives)
+
+  const filteredObjectives = objectives.filter((obj) => {
+    const matchesQuarter = obj.quarter === selectedQuarter
+    const matchesType =
+      activeFilter === "all" ||
+      (activeFilter === "team" && obj.ownerType === "team") ||
+      (activeFilter === "individual" && obj.ownerType === "individual")
+    const matchesStatus = statusFilter === "all" || obj.status === statusFilter
+    return matchesQuarter && matchesType && matchesStatus
+  })
+
+  const { handleZoomIn, handleZoomOut, handleResetZoom, handleWheel } = useZoom({
+    zoom,
+    panOffset,
+    setZoom,
+    setPanOffset,
+    canvasRef,
+  })
+
+  const { handleDragStart, handleMouseUp: handleDragMouseUp } = useDrag({
+    objectives,
+    setObjectives,
+    draggingObjective,
+    setDraggingObjective,
+    setSelectedObjective,
+    panOffset,
+    zoom,
+    setPanning: setIsPanning,
+  })
+
+  const handleMouseDown = (e: React.MouseEvent) => {
+    if (draggingObjective) return
+    if (e.button === 0 && (e.target as HTMLElement).classList.contains("canvas-area")) {
+      setIsPanning(true)
+      setPanStart({ x: e.clientX - panOffset.x, y: e.clientY - panOffset.y })
+    }
+  }
+
+  const handleMouseMove = useCallback(
+    (e: React.MouseEvent) => {
+      if (isPanning) {
+        setPanOffset({
+          x: e.clientX - panStart.x,
+          y: e.clientY - panStart.y,
+        })
+      }
+    },
+    [isPanning, panStart, setPanOffset],
+  )
+
+  const {
+    handleSelectObjective,
+    handleUpdateObjective: handleUpdateObjectiveBase,
+    handleDeleteObjective,
+    handleUpdateKeyResult,
+  } = useObjectives({
+    objectives,
+    setObjectives,
+    selectedObjective,
+    setSelectedObjective,
+  })
+
+  const handleEditObjective = (objective: Objective) => {
+    setEditingObjective(objective)
+    setFormOpen(true)
+  }
+
+  const handleUpdateObjective = (updatedData: Omit<Objective, "id">) => {
+    const wasEditing = handleUpdateObjectiveBase(editingObjective, updatedData)
+    if (wasEditing) {
+      setEditingObjective(null)
+    }
+  }
+
+
   return (
-    <div className="flex min-h-screen items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex min-h-screen w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
+    <div className="flex flex-col h-screen bg-background">
+      <CanvasHeader
+        selectedQuarter={selectedQuarter}
+        onQuarterChange={setSelectedQuarter}
+        zoom={zoom}
+        onZoomIn={handleZoomIn}
+        onZoomOut={handleZoomOut}
+        onResetZoom={handleResetZoom}
+        viewMode={viewMode}
+        onViewModeChange={setViewMode}
+        onAddObjective={() => {
+          setEditingObjective(null)
+          setFormOpen(true)
+        }}
+      />
+
+      <div className="flex flex-1 overflow-hidden">
+        <SidebarPanel
+          objectives={filteredObjectives}
+          activeFilter={activeFilter}
+          statusFilter={statusFilter}
+          onFilterChange={setActiveFilter}
+          onStatusFilterChange={setStatusFilter}
+          selectedObjective={selectedObjective}
+          onSelectObjective={handleSelectObjective}
         />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the page.tsx file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
-        </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={16}
+
+        {viewMode === "graph" ? (
+          <CanvasView
+            canvasRef={canvasRef}
+            objectives={filteredObjectives}
+            selectedObjective={selectedObjective}
+            draggingObjective={draggingObjective}
+            zoom={zoom}
+            panOffset={panOffset}
+            isPanning={isPanning}
+            viewMode={viewMode}
+            onSelectObjective={handleSelectObjective}
+            onEditObjective={handleEditObjective}
+            onDeleteObjective={handleDeleteObjective}
+            onUpdateKeyResult={handleUpdateKeyResult}
+            onDragStart={handleDragStart}
+            onMouseDown={handleMouseDown}
+            onMouseMove={handleMouseMove}
+            onMouseUp={handleDragMouseUp}
+            onWheel={handleWheel}
+            onZoomIn={handleZoomIn}
+            onZoomOut={handleZoomOut}
+            onResetZoom={handleResetZoom}
+            onViewModeChange={setViewMode}
+            onAddObjective={() => {
+              setEditingObjective(null)
+              setFormOpen(true)
+            }}
+          />
+        ) : (
+          <main className="flex-1 overflow-y-auto bg-background">
+            <ListView
+              objectives={filteredObjectives}
+              onEdit={handleEditObjective}
+              onDelete={handleDeleteObjective}
+              onUpdateKeyResult={handleUpdateKeyResult}
             />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
-      </main>
+          </main>
+        )}
+      </div>
+
+      <ObjectiveFormModal
+        open={formOpen}
+        onClose={() => {
+          setFormOpen(false)
+          setEditingObjective(null)
+        }}
+        onSubmit={handleUpdateObjective}
+        editingObjective={editingObjective}
+        selectedQuarter={selectedQuarter}
+      />
     </div>
-  );
+  )
 }
